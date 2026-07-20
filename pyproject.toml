@@ -4,11 +4,12 @@ version = "0.1.0"
 description = "Ballista.build CLI"
 readme = "README.md"
 authors = [{ name = "August Bigelow", email = "dev@atbigelow.com" }]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "ballista-sdk>=0.1,<0.2",
-    "typer>=0.15",
+    "typer>=0.25,<0.26",
     "prettytable",
+    "async-typer>=0.2.1",
 ]
 
 [project.scripts]
@@ -20,13 +21,15 @@ build-backend = "hatchling.build"
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 
 [tool.uv.sources]
-ballista-sdk = { git = "ssh://git@github.com/ballista-build/ballista.git" }
+# ballista-sdk = { git = "ssh://git@github.com/ballista-build/ballista.git" }
+ballista-sdk = { path = "../ballista", editable = true }
 
 [dependency-groups]
 dev = [
+    "ruff>=0.9",
     "pytest>=8.3",
     "coverage>=7.7",
     "pyrefly>=0.31",
