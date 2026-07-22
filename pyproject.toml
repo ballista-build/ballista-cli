@@ -1,36 +1,47 @@
 [project]
 name = "ballista-cli"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Ballista.build CLI"
 readme = "README.md"
 authors = [{ name = "August Bigelow", email = "dev@atbigelow.com" }]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Typing :: Typed",
+]
 dependencies = [
-    "ballista-sdk>=0.1,<0.2",
     "typer>=0.25,<0.26",
     "prettytable",
     "async-typer>=0.2.1",
+    "ballista-sdk>=0.1,<0.2",
 ]
 
 [project.scripts]
 ballista = "ballista_cli.cli:cli"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27.0", "hatch-vcs"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+raw-options = { local_scheme = "no-local-version" }
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
 
-[tool.uv.sources]
-# ballista-sdk = { git = "ssh://git@github.com/ballista-build/ballista.git" }
-ballista-sdk = { path = "../ballista", editable = true }
-
 [dependency-groups]
+tests = ["pytest", "pytest-asyncio"]
+coverage = [{ include-group = "tests" }, "coverage[toml]"]
 dev = [
-    "ruff>=0.9",
-    "pytest>=8.3",
-    "coverage>=7.7",
+    { include-group = "coverage" },
+    "ruff",
     "pyrefly>=0.31",
 ]
