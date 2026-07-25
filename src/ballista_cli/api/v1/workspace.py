@@ -19,7 +19,7 @@ class Workspace(BaseModel):
     """Workspace configuration."""
 
     api_version: Literal["v1"] = "v1"
-    # kind: Literal["ballista.build/v1/Workspace"]
+    kind: Literal["Workspace"] = "Workspace"
 
     local_environment: Annotated[
         LocalEnvironmentConfiguration | None, Field(description="Configuration for local development environment.")
@@ -27,5 +27,5 @@ class Workspace(BaseModel):
 
     kubeconfig_environments: Annotated[
         bool,
-        Field(description="Automatically connect existing .kubeconfig entries with as KubernetesAPI Environments."),
+        Field(description="Automatically use kube-config entries for remote KubernetesAPI Environments."),
     ] = True

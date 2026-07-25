@@ -33,6 +33,8 @@ def get_bolt_factory(api_version: str) -> BoltFactory:
 
 
 def get_workspace() -> Workspace:
+    """Get a Workspace, either one saved or a default."""
+
     # Default workspace
     workspace_yaml = {
         "local_environment": {
@@ -44,7 +46,7 @@ def get_workspace() -> Workspace:
         }
     }
 
-    workspace_path = get_ballista_path() / "workspace.yaml"
+    workspace_path = _get_ballista_path() / "workspace.yaml"
     if workspace_path.exists():
         with open(workspace_path) as f:
             workspace_yaml = yaml.safe_load(f)
@@ -71,7 +73,7 @@ def get_local_bolt() -> Bolt:
     return factory.get_bolt(ballista_yaml)
 
 
-def get_ballista_path() -> Path:
+def _get_ballista_path() -> Path:
     return Path.home() / ".ballista"
 
 
@@ -80,7 +82,7 @@ def get_local_default_bolts() -> list[Bolt]:
 
     bolts = []
 
-    ballista_folder = get_ballista_path()
+    ballista_folder = _get_ballista_path()
     defaults_yaml = ballista_folder / "defaults.yaml"
     if defaults_yaml.exists():
         with open(defaults_yaml) as f:
@@ -111,10 +113,10 @@ async def get_local_environment() -> EnvironmentWithAdapter | None:
         adapter = DockerComposeInfrastructureAdapter(local_bolts)
 
     elif local_environment_config.adapter == "kubernetes_api":
-        adapter = KubernetesAPIInfrastructureAdapter(local_bolts)
+        adapter = KubernetesAPIInfrastructureAdapter()
 
     else:
-        raise ValueError("No local environment configured.")
+        raise ValueError("Local environment misconfigured.")
 
     environment = Environment(name="local", tier=EnvironmentTier.DEVELOPMENT, title="Local")
 
@@ -190,12 +192,11 @@ def init(project: Annotated[str, typer.Argument(help="Name of new project.")]):
         raise ValueError(f'Path "{project_path}" already exists.')
 
     bolt_path = project_path / "ballista.yaml"
-    bolt_path.mkdir()
 
     os.makedirs(project_path)
     new_bolt = bolt_factory.create_bolt(project=project, version="0.1.0")
     with open(bolt_path, "w") as f:
-        yaml.dump(new_bolt.to_dict(), f)
+        yaml.dump(new_bolt.model_dump(), f)
 
 
 @cli.command(
