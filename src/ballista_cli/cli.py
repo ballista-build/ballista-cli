@@ -1,4 +1,4 @@
-import os.path
+import os
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -7,7 +7,7 @@ import prettytable
 import typer
 import yaml
 from async_typer import AsyncTyper
-from ballista_sdk.adapters import EnvironmentWithAdapter
+from ballista_sdk.adapters import EnvironmentWithAdapter, InfrastructureAdapter
 from ballista_sdk.adapters.docker_compose import DockerComposeInfrastructureAdapter
 from ballista_sdk.adapters.kubernetes import KubernetesAPIInfrastructureAdapter
 from ballista_sdk.api.v1 import (
@@ -22,10 +22,7 @@ from ballista_sdk.api.v1 import (
 from ballista_sdk.bolts.factory import BoltFactory
 from ballista_sdk.bolts.v1 import BoltV1Factory
 
-DOCKER_COMPOSE_LOCAL = False
-
-
-# TODO: Stuff to get a ballista-workspace.yaml file, or maybe a .ballista folder in a parent folder?
+from .api.v1.workspace import Workspace
 
 
 def get_bolt_factory(api_version: str) -> BoltFactory:
@@ -35,14 +32,34 @@ def get_bolt_factory(api_version: str) -> BoltFactory:
     raise ValueError()
 
 
+def get_workspace() -> Workspace:
+    # Default workspace
+    workspace_yaml = {
+        "local_environment": {
+            "adapter": "docker_compose",
+            "default_execution_parameters": {
+                "external_service": {"host": "localhost"},
+                "volume": {"type": "ballista"},
+            },
+        }
+    }
+
+    workspace_path = get_ballista_path() / "workspace.yaml"
+    if workspace_path.exists():
+        with open(workspace_path) as f:
+            workspace_yaml = yaml.safe_load(f)
+
+    return Workspace.model_validate(workspace_yaml)
+
+
 def get_local_bolt() -> Bolt:
     """Get a Bolt from local path."""
 
-    filename = "./ballista.yaml" if os.path.isfile("./ballista.yaml") else None
-    if not filename:
-        raise ValueError("NO BALLISTA.YAML")
+    bolt_path = Path(".ballista.yaml")
+    if not bolt_path.exists():
+        raise ValueError("No ballista.yaml")
 
-    with open(filename, "r") as f:
+    with open(bolt_path, "r") as f:
         ballista_yaml = yaml.safe_load(f)
 
     if ballista_yaml is None:
@@ -54,13 +71,16 @@ def get_local_bolt() -> Bolt:
     return factory.get_bolt(ballista_yaml)
 
 
+def get_ballista_path() -> Path:
+    return Path.home() / ".ballista"
+
+
 def get_local_default_bolts() -> list[Bolt]:
     """Loads default Bolts from home folder."""
 
     bolts = []
 
-    home = Path.home()
-    ballista_folder = home / ".ballista"
+    ballista_folder = get_ballista_path()
     defaults_yaml = ballista_folder / "defaults.yaml"
     if defaults_yaml.exists():
         with open(defaults_yaml) as f:
@@ -74,34 +94,67 @@ def get_local_default_bolts() -> list[Bolt]:
     return bolts
 
 
-def get_local_environment() -> EnvironmentWithAdapter:
+async def get_local_environment() -> EnvironmentWithAdapter | None:
     """Get a local Environment for development purposes."""
+
+    workspace = get_workspace()
+
+    local_environment_config = workspace.local_environment
+    if local_environment_config is None:
+        return None
 
     # TODO: When we have registry support, we won't need this.
     # Load any local Bolts
     local_bolts = get_local_default_bolts()
 
-    if DOCKER_COMPOSE_LOCAL:
+    if local_environment_config.adapter == "docker_compose":
         adapter = DockerComposeInfrastructureAdapter(local_bolts)
-    else:
-        adapter = KubernetesAPIInfrastructureAdapter()
 
-    environment = Environment(name="local", tier=EnvironmentTier.DEVELOPMENT)
+    elif local_environment_config.adapter == "kubernetes_api":
+        adapter = KubernetesAPIInfrastructureAdapter(local_bolts)
+
+    else:
+        raise ValueError("No local environment configured.")
+
+    environment = Environment(name="local", tier=EnvironmentTier.DEVELOPMENT, title="Local")
 
     return environment, adapter
 
 
+async def get_local_environment_and_execution_parameters() -> tuple[
+    Environment, InfrastructureAdapter, ExecutionParameters
+]:
+    workspace = get_workspace()
+    local = await get_local_environment()
+
+    if local is None or workspace.local_environment is None:
+        raise ValueError("Local environment not configured.")
+
+    return local[0], local[1], ExecutionParameters(initial=workspace.local_environment.default_execution_parameters)
+
+
 # TODO: Improve this when there are more adapters
 async def get_remote_environments() -> list[EnvironmentWithAdapter]:
-    # Read in remote Kubernetes environments
-    adapter = KubernetesAPIInfrastructureAdapter()
-    return [(e, adapter) for e in await adapter.list_environments()]
+    workspace = get_workspace()
+
+    # TODO: Explicit environments in workspace
+    environments = []
+
+    if workspace.kubeconfig_environments:
+        # Read in remote Kubernetes environments
+        adapter = KubernetesAPIInfrastructureAdapter()
+        environments.extend([(e, adapter) for e in await adapter.list_environments()])
+
+    return environments
 
 
 async def get_available_environments(
     include_remotes: bool = False, environment_names: list[str] | None = None
 ) -> list[EnvironmentWithAdapter]:
-    environments = [get_local_environment()]
+    environments = []
+
+    if local_environment := await get_local_environment():
+        environments.append(local_environment)
 
     if include_remotes:
         environments.extend(await get_remote_environments())
@@ -111,22 +164,6 @@ async def get_available_environments(
 
     else:
         return environments
-
-
-def get_local_execution_parameters() -> ExecutionParameters:
-    """Get ExecutionParameters for the local development environment with the following settings:
-
-    - All services are externalized at `localhost`.
-    - Volumes are allowed at ???.
-
-    """
-
-    return ExecutionParameters(
-        initial=DefaultExecutionParameters(
-            external_service=ExternalizedServiceParameters(host="localhost"),
-            volume=VolumeExecutionParameters(type="standard"),
-        )
-    )
 
 
 def get_dev_execution_parameters() -> ExecutionParameters:
@@ -147,13 +184,17 @@ def init(project: Annotated[str, typer.Argument(help="Name of new project.")]):
     if True:
         bolt_factory = BoltV1Factory()
 
-    # Check if that project (folder) already exists
-    if os.path.exists(project):
-        raise ValueError(f'Path "{project}" already exists.')
+    project_path = Path(project)
 
-    os.makedirs(project)
+    if project_path.exists():
+        raise ValueError(f'Path "{project_path}" already exists.')
+
+    bolt_path = project_path / "ballista.yaml"
+    bolt_path.mkdir()
+
+    os.makedirs(project_path)
     new_bolt = bolt_factory.create_bolt(project=project, version="0.1.0")
-    with open(os.path.join(project, "ballista.yaml"), "w") as f:
+    with open(bolt_path, "w") as f:
         yaml.dump(new_bolt.to_dict(), f)
 
 
@@ -191,8 +232,7 @@ def build(
 @cli.command(short_help="Start local development environment.")
 async def up(artifact_names: Annotated[list[str] | None, typer.Option("--artifact", "-a")] = None):
     bolt = get_local_bolt()
-    environment, adapter = get_local_environment()
-    execution_parameters = get_local_execution_parameters()
+    environment, adapter, execution_parameters = await get_local_environment_and_execution_parameters()
 
     executable_artifacts = bolt.executable_artifacts
     if artifact_names and (found_artifacts := [a for a in executable_artifacts if a.name in artifact_names]):
@@ -209,8 +249,7 @@ async def up(artifact_names: Annotated[list[str] | None, typer.Option("--artifac
 @cli.command(short_help="Teardown local development environment.")
 async def down():
     bolt = get_local_bolt()
-    environment, adapter = get_local_environment()
-    execution_parameters = get_local_execution_parameters()
+    environment, adapter, execution_parameters = await get_local_environment_and_execution_parameters()
 
     await adapter.teardown(
         bolt=bolt,
@@ -221,9 +260,7 @@ async def down():
 
 
 @cli.command(short_help="Deploy to an environment.")
-async def deploy(
-    environment_name: str, allow_unknown_environment: bool = False, environment_adapter_name: str | None = None
-):
+async def deploy(environment_name: str, allow_unknown_environment: bool = False):
     environments = await get_available_environments(include_remotes=True, environment_names=[environment_name])
 
     if not environments:
@@ -260,8 +297,8 @@ def generate(type: GenerationTypes):
 
 
 @cli.command(short_help="Execute a command within an Artifact context.")
-def run(artifact_name: str):
-    environment, adapter = get_local_environment()
+async def run(artifact_name: str):
+    environment, adapter, execution_parameters = await get_local_environment_and_execution_parameters()
     bolt = get_local_bolt()
 
     artifacts = [a for a in bolt.executable_artifacts if a.name == artifact_name]
@@ -321,7 +358,7 @@ async def list_environments(
         include_remotes=include_remotes, environment_names=environment_names
     )
     for environment, adapter in environments:
-        table.add_row([f"{environment.name} ({environment.name})", environment.tier, adapter.name])
+        table.add_row([f"{environment.title} ({environment.name})", environment.tier, adapter.name])
 
     print(table.get_string())
 
