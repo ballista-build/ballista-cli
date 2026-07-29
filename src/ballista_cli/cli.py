@@ -57,7 +57,7 @@ def get_workspace() -> Workspace:
 def get_local_bolt() -> Bolt:
     """Get a Bolt from local path."""
 
-    bolt_path = Path(".ballista.yaml")
+    bolt_path = Path("ballista.yaml")
     if not bolt_path.exists():
         raise ValueError("No ballista.yaml")
 
