@@ -219,7 +219,7 @@ tests = [
 
 [[package]]
 name = "ballista-sdk"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -231,9 +231,9 @@ dependencies = [
     { name = "semver" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ef/bc/125af3a65f10132b38000c22946e9bc2f16093810ea106afcefeb62fa7e7/ballista_sdk-0.2.0.tar.gz", hash = "sha256:7c4b688f5fada24587269e7e10a8f26f7e158f9ad64309242cd0f760b8a53259", size = 122660, upload-time = "2026-08-10T02:28:43.691Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/cf/f34b00d7de96d57965230216e813969eec04a8097f7a2dc8d930e23ff7e3/ballista_sdk-0.2.1.tar.gz", hash = "sha256:b14a5818f36fa3b6aeb400527c6918fa0fa63a60628aca9d882900212e741e2e", size = 122961, upload-time = "2026-08-10T02:40:10.624Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/b4/3abb80e786a4e2e0324679181f8912049ad8c1c1d14dccfe71db635fe579/ballista_sdk-0.2.0-py3-none-any.whl", hash = "sha256:80817963bfc9af62bcddb9afdd9466b0cd2b267694706bb3c1e36e8a26970349", size = 49375, upload-time = "2026-08-10T02:28:42.428Z" },
+    { url = "https://files.pythonhosted.org/packages/31/c0/e17a7677c5f060f9cc3160f53afbd280df8ac9e9ef63b85a728fdbc6fdb7/ballista_sdk-0.2.1-py3-none-any.whl", hash = "sha256:66b6ed1bb80a9430586061d23c387999818cf3661239f078313e90e197c43321", size = 50188, upload-time = "2026-08-10T02:40:09.14Z" },
 ]
 
 [[package]]
