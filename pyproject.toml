@@ -19,7 +19,7 @@ dependencies = [
     "typer>=0.25,<0.26",
     "prettytable",
     "async-typer>=0.2.1",
-    "ballista-sdk>=0.1,<0.2",
+    "ballista-sdk>=0.2,<0.3",
 ]
 
 [project.scripts]

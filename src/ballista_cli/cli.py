@@ -1,28 +1,18 @@
 import os
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, overload
 
 import prettytable
 import typer
 import yaml
 from async_typer import AsyncTyper
-from ballista_sdk.adapters import EnvironmentWithAdapter, InfrastructureAdapter
+from ballista_sdk.adapters import EnvironmentWithAdapter
 from ballista_sdk.adapters.docker_compose import DockerComposeInfrastructureAdapter
 from ballista_sdk.adapters.kubernetes import KubernetesAPIInfrastructureAdapter
-from ballista_sdk.api.v1 import (
-    Bolt,
-    DefaultExecutionParameters,
-    Environment,
-    EnvironmentTier,
-    ExecutionParameters,
-    ExternalizedServiceParameters,
-    VolumeExecutionParameters,
-)
+from ballista_sdk.api.v1 import Bolt, Environment, EnvironmentTier, ExecutionParameters, Workspace
 from ballista_sdk.bolts.factory import BoltFactory
 from ballista_sdk.bolts.v1 import BoltV1Factory
-
-from .api.v1.workspace import Workspace
 
 
 def get_bolt_factory(api_version: str) -> BoltFactory:
@@ -38,7 +28,7 @@ def get_workspace() -> Workspace:
     # Default workspace
     workspace_yaml = {
         "local_environment": {
-            "adapter": "docker_compose",
+            "adapter": "docker-compose",
             "default_execution_parameters": {
                 "external_service": {"host": "localhost"},
                 "volume": {"type": "ballista"},
@@ -54,7 +44,7 @@ def get_workspace() -> Workspace:
     return Workspace.model_validate(workspace_yaml)
 
 
-def get_local_bolt() -> Bolt:
+def get_local_bolt(artifact_names: list[str] | None = None) -> Bolt:
     """Get a Bolt from local path."""
 
     bolt_path = Path("ballista.yaml")
@@ -96,23 +86,35 @@ def get_local_default_bolts() -> list[Bolt]:
     return bolts
 
 
-async def get_local_environment() -> EnvironmentWithAdapter | None:
+@overload
+async def get_local_environment(required: Literal[True]) -> EnvironmentWithAdapter: ...
+
+
+@overload
+async def get_local_environment(required: Literal[False] = False) -> EnvironmentWithAdapter | None: ...
+
+
+async def get_local_environment(required: bool = False) -> EnvironmentWithAdapter | None:
     """Get a local Environment for development purposes."""
 
     workspace = get_workspace()
 
     local_environment_config = workspace.local_environment
     if local_environment_config is None:
+        if required:
+            raise ValueError("Local environment is not configured.")
+
         return None
 
-    # TODO: When we have registry support, we won't need this.
-    # Load any local Bolts
-    local_bolts = get_local_default_bolts()
+    if local_environment_config.adapter == "docker-compose":
+        # TODO: When we have registry support, we won't need this.
+        # Load any local Bolts
+        local_bolts = get_local_default_bolts()
 
-    if local_environment_config.adapter == "docker_compose":
-        adapter = DockerComposeInfrastructureAdapter(local_bolts)
+        execution_parameters = ExecutionParameters(initial=local_environment_config.default_execution_parameters)
+        adapter = DockerComposeInfrastructureAdapter(execution_parameters=execution_parameters, _bolts=local_bolts)
 
-    elif local_environment_config.adapter == "kubernetes_api":
+    elif local_environment_config.adapter == "kubernetes-api":
         adapter = KubernetesAPIInfrastructureAdapter()
 
     else:
@@ -121,18 +123,6 @@ async def get_local_environment() -> EnvironmentWithAdapter | None:
     environment = Environment(name="local", tier=EnvironmentTier.DEVELOPMENT, title="Local")
 
     return environment, adapter
-
-
-async def get_local_environment_and_execution_parameters() -> tuple[
-    Environment, InfrastructureAdapter, ExecutionParameters
-]:
-    workspace = get_workspace()
-    local = await get_local_environment()
-
-    if local is None or workspace.local_environment is None:
-        raise ValueError("Local environment not configured.")
-
-    return local[0], local[1], ExecutionParameters(initial=workspace.local_environment.default_execution_parameters)
 
 
 # TODO: Improve this when there are more adapters
@@ -168,15 +158,6 @@ async def get_available_environments(
         return environments
 
 
-def get_dev_execution_parameters() -> ExecutionParameters:
-    return ExecutionParameters(
-        initial=DefaultExecutionParameters(
-            external_service=ExternalizedServiceParameters(host="dev.ballista.build", port=8123),
-            volume=VolumeExecutionParameters(type="standard"),
-        )
-    )
-
-
 cli = AsyncTyper()
 
 
@@ -207,15 +188,18 @@ Defined artifacts contained in a ballista.yaml will be built and ready to be Lau
 """,
 )
 def build(
-    artifacts: Annotated[list[str] | None, typer.Argument(help="List of artifacts to buid.")] = None,
+    artifact_names: Annotated[list[str] | None, typer.Argument(help="List of artifacts to buid.")] = None,
     artifact_types: Annotated[
         list[str] | None,
         typer.Option(help="List of specified Artifact Types to build."),
     ] = None,
 ):
-    ballista_bolt = get_local_bolt()
+    ballista_bolt = get_local_bolt(artifact_names=artifact_names)
 
-    for artifact in ballista_bolt.buildable_artifacts:
+    for artifact in ballista_bolt.artifacts:
+        if not artifact.build:
+            continue
+
         build = artifact.build
         image_name = f"{ballista_bolt.project}_{artifact.name}:{ballista_bolt.version}"
 
@@ -231,33 +215,19 @@ def build(
 
 
 @cli.command(short_help="Start local development environment.")
-async def up(artifact_names: Annotated[list[str] | None, typer.Option("--artifact", "-a")] = None):
-    bolt = get_local_bolt()
-    environment, adapter, execution_parameters = await get_local_environment_and_execution_parameters()
+async def up(artifact_names: Annotated[list[str] | None, typer.Option("-a", "--artifact")] = None):
+    bolt = get_local_bolt(artifact_names=artifact_names)
+    environment, adapter = await get_local_environment(required=True)
 
-    executable_artifacts = bolt.executable_artifacts
-    if artifact_names and (found_artifacts := [a for a in executable_artifacts if a.name in artifact_names]):
-        executable_artifacts = found_artifacts
-
-    await adapter.deploy(
-        bolt=bolt,
-        artifacts=executable_artifacts,
-        environment=environment,
-        execution_parameters=execution_parameters,
-    )
+    await adapter.interact(bolt=bolt, environment=environment)
 
 
 @cli.command(short_help="Teardown local development environment.")
-async def down():
-    bolt = get_local_bolt()
-    environment, adapter, execution_parameters = await get_local_environment_and_execution_parameters()
+async def down(artifact_names: Annotated[list[str] | None, typer.Option("-a", "--artifact")] = None):
+    bolt = get_local_bolt(artifact_names=artifact_names)
+    environment, adapter = await get_local_environment(required=True)
 
-    await adapter.teardown(
-        bolt=bolt,
-        artifacts=bolt.executable_artifacts,
-        environment=environment,
-        execution_parameters=execution_parameters,
-    )
+    await adapter.remove(bolt=bolt, environment=environment)
 
 
 @cli.command(short_help="Deploy to an environment.")
@@ -278,14 +248,7 @@ async def deploy(environment_name: str, allow_unknown_environment: bool = False)
 
     ballista_bolt = get_local_bolt()
 
-    # TODO: Get real execution parameters somehow!
-    execution_parameters = get_dev_execution_parameters()
-    await adapter.deploy(
-        bolt=ballista_bolt,
-        artifacts=ballista_bolt.executable_artifacts,
-        environment=environment,
-        execution_parameters=execution_parameters,
-    )
+    await adapter.deploy(bolt=ballista_bolt, environment=environment)
 
 
 class GenerationTypes(StrEnum):
@@ -299,10 +262,10 @@ def generate(type: GenerationTypes):
 
 @cli.command(short_help="Execute a command within an Artifact context.")
 async def run(artifact_name: str):
-    environment, adapter, execution_parameters = await get_local_environment_and_execution_parameters()
-    bolt = get_local_bolt()
+    environment, adapter = await get_local_environment(required=True)
+    bolt = get_local_bolt([artifact_name])
 
-    artifacts = [a for a in bolt.executable_artifacts if a.name == artifact_name]
+    artifacts = [a for a in bolt.artifacts if a.execution and a.name == artifact_name]
     if len(artifacts) == 0:
         raise ValueError("artifact_name not found")
 
@@ -320,6 +283,39 @@ list_cli = AsyncTyper(no_args_is_help=True)
 cli.add_typer(list_cli, name="list", short_help="List stuff")
 
 
+@list_cli.command("artifacts")
+async def list_artifacts(
+    project_names: Annotated[list[str] | None, typer.Option("--project", "-p", help="Specific project name.")] = None,
+    artifact_names: Annotated[
+        list[str] | None, typer.Option("--artifact", "-a", help="Specific artifact name.")
+    ] = None,
+    buildable: Annotated[bool | None, typer.Option("--buildable", help="Check if Artifact is buildable")] = None,
+    executable: Annotated[bool | None, typer.Option("--executable", help="Check if Artifact is executable")] = None,
+    environment_names: Annotated[
+        list[str] | None, typer.Option("--environment", "-e", help="Specific environment name.")
+    ] = None,
+    include_remotes: Annotated[bool, typer.Option(help="Include remote environments.")] = False,
+):
+    table = prettytable.PrettyTable()
+    table.align = "l"
+    table.field_names = ["Environment", "Project", "Artifact", "Version"]
+
+    environments = await get_available_environments(
+        include_remotes=include_remotes, environment_names=environment_names
+    )
+    for environment, adapter in environments:
+        for project_name, artifact_name, artifact_version in await adapter.list_artifacts(
+            [environment],
+            project_names=project_names,
+            artifact_names=artifact_names,
+            buildable=buildable,
+            executable=executable,
+        ):
+            table.add_row([f"{environment.title} ({environment.name})", project_name, artifact_name, artifact_version])
+
+    print(table.get_string())
+
+
 @list_cli.command(name="artifact_types")
 async def list_artifact_types(
     environment_names: Annotated[
@@ -329,7 +325,7 @@ async def list_artifact_types(
 ):
     table = prettytable.PrettyTable()
     table.align = "l"
-    table.field_names = ["Artifact Type", "Configs"]
+    table.field_names = ["Environment", "Artifact Type", "Configs"]
 
     environments = await get_available_environments(
         include_remotes=include_remotes, environment_names=environment_names
@@ -337,7 +333,7 @@ async def list_artifact_types(
     for environment, adapter in environments:
         for artifact_type in await adapter.list_artifact_types([environment]):
             table.add_row(
-                [f"{artifact_type.title} ({artifact_type.name})", "NYI"],
+                [f"{environment.title} ({environment.name})", f"{artifact_type.title} ({artifact_type.name})", "NYI"],
                 divider=True,
             )
 
@@ -364,33 +360,6 @@ async def list_environments(
     print(table.get_string())
 
 
-@list_cli.command("executable_artifacts")
-async def list_executable_artifacts(
-    project_names: Annotated[list[str] | None, typer.Option("--project", "-p", help="Specific project name.")] = None,
-    artifact_names: Annotated[
-        list[str] | None, typer.Option("--artifact", "-a", help="Specific artifact name.")
-    ] = None,
-    environment_names: Annotated[
-        list[str] | None, typer.Option("--environment", "-e", help="Specific environment name.")
-    ] = None,
-    include_remotes: Annotated[bool, typer.Option(help="Include remote environments.")] = False,
-):
-    table = prettytable.PrettyTable()
-    table.align = "l"
-    table.field_names = ["Project", "Artifact", "Version"]
-
-    environments = await get_available_environments(
-        include_remotes=include_remotes, environment_names=environment_names
-    )
-    for environment, adapter in environments:
-        for project_name, artifact_name, artifact_version in await adapter.list_executable_artifacts(
-            [environment], project_names=project_names
-        ):
-            table.add_row([project_name, artifact_name, artifact_version])
-
-    print(table.get_string())
-
-
 @list_cli.command("provided_resources")
 async def list_provided_resources(
     project_names: Annotated[list[str] | None, typer.Option("--project", "-p", help="Specific project name.")] = None,
@@ -406,7 +375,7 @@ async def list_provided_resources(
 
     table = prettytable.PrettyTable()
     table.align = "l"
-    table.field_names = ["Resource", "Configs", "Secrets", "Requirements"]
+    table.field_names = ["Environment", "Resource", "Configs", "Secrets", "Requirements"]
 
     environments = await get_available_environments(
         include_remotes=include_remotes, environment_names=environment_names
@@ -461,6 +430,7 @@ async def list_provided_resources(
 
             table.add_row(
                 [
+                    f"{environment.title} ({environment.name})",
                     f"{provided_resource.title} ({provider_artifact_reference.project_name}:{provided_resource.name})",
                     configs,
                     secrets,
@@ -485,7 +455,7 @@ async def list_provided_services(
 ):
     table = prettytable.PrettyTable()
     table.align = "l"
-    table.field_names = ["Project", "Artifact", "Service", "Type", "Port"]
+    table.field_names = ["Environment", "Project", "Artifact", "Service", "Type", "Port"]
 
     environments = await get_available_environments(
         include_remotes=include_remotes, environment_names=environment_names
@@ -506,6 +476,7 @@ async def list_provided_services(
 
             table.add_row(
                 [
+                    f"{environment.title} ({environment.name})",
                     provider_artifact_reference.project_name,
                     provider_artifact_reference.artifact_name,
                     provided_service.name,
@@ -530,26 +501,24 @@ async def list_resources(
 ):
     table = prettytable.PrettyTable()
     table.align = "l"
-    table.field_names = ["Project", "Artifact", "Resource", "Status"]
+    table.field_names = ["Environment", "Project", "Artifact", "Resource", "Status"]
 
     environments = await get_available_environments(
         include_remotes=include_remotes, environment_names=environment_names
     )
     for environment, adapter in environments:
-        for artifact_reference in await adapter.list_executable_artifacts(
+        for artifact_reference, provided_resource_reference, resource_status in await adapter.list_resources(
             [environment], project_names=project_names, artifact_names=artifact_names
         ):
-            _, resolved_artifact = await adapter.resolve_artifact_reference(environment, artifact_reference)
-            if resolved_artifact.execution and resolved_artifact.execution.requires.resources:
-                for resource in resolved_artifact.execution.requires.resources:
-                    table.add_row(
-                        [
-                            artifact_reference.project_name,
-                            artifact_reference.artifact_name,
-                            resource.resource_name,
-                            "STATUS",
-                        ]
-                    )
+            table.add_row(
+                [
+                    f"{environment.title} ({environment.name})",
+                    artifact_reference.project_name,
+                    artifact_reference.artifact_name,
+                    f"{provided_resource_reference.project_name}.{provided_resource_reference.resource_name}",
+                    resource_status,
+                ]
+            )
 
     print(table.get_string())
 
