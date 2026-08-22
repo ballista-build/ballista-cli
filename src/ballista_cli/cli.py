@@ -1,4 +1,5 @@
 import os
+import subprocess
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal, overload
@@ -200,18 +201,17 @@ def build(
         if not artifact.build:
             continue
 
-        build = artifact.build
         image_name = f"{ballista_bolt.project}_{artifact.name}:{ballista_bolt.version}"
+        path = os.getcwd()
+        dockerfile = artifact.build.dockerfile or "Dockerfile"
 
-        path = "."
-        dockerfile = build.dockerfile or "Dockerfile"
-        # Process possible path for the Dockerfile
-        dockerfile_pieces = dockerfile.rsplit("/", 1)
-        if len(dockerfile_pieces) > 1:
-            path, _ = dockerfile_pieces
+        commands = ["docker", "build", "-t", image_name, "-f", dockerfile]
+        if build_target := artifact.build.dockerfile_target:
+            commands.extend(["--target", build_target])
+        commands.append(path)
 
-        cmd = f"docker build {path} -t {image_name} -f {dockerfile} --target {build.dockerfile_target}"
-        os.system(cmd)
+        # TODO: This needs to do more to properly build an artifact depending on type
+        subprocess.run(commands)
 
 
 @cli.command(short_help="Start local development environment.")
