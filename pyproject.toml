@@ -6,20 +6,19 @@ readme = "README.md"
 authors = [{ name = "August Bigelow", email = "dev@atbigelow.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
-  "Programming Language :: Python :: 3.14",
-  "Programming Language :: Python :: 3.15",
-  "Typing :: Typed",
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
 ]
 dependencies = [
     "typer>=0.25,<0.26",
     "prettytable",
     "async-typer>=0.2.1",
-    "ballista-sdk>=0.2.2,<0.3",
+    "ballista-sdk>=0.3.0,<0.4",
 ]
 
 [project.scripts]
@@ -35,13 +34,21 @@ raw-options = { local_scheme = "no-local-version" }
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py313"
+
+[tool.ruff.lint]
+extend-select = [
+    "D",   # enforce pydocstyle
+    "DOC", # enforce docs args and types
+    "I",   # isort
+    "UP",  # upgrade
+]
+
+[tool.pyrefly]
+preset = "strict"
+project-includes = ["**/*.py*", "**/*.ipynb"]
 
 [dependency-groups]
 tests = ["pytest", "pytest-asyncio"]
 coverage = [{ include-group = "tests" }, "coverage[toml]"]
-dev = [
-    { include-group = "coverage" },
-    "ruff",
-    "pyrefly>=0.31",
-]
+dev = [{ include-group = "coverage" }, "ruff", "pyrefly"]
