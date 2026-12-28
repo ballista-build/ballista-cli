@@ -15,7 +15,6 @@ def _compose_extension_message(type: Literal["info", "debug", "error", "setenv",
 
 
 compose_cli = AsyncTyper(no_args_is_help=True)
-# cli.add_typer(compose_cli, hidden=True, name="compose", short_help="docker compose entry point")
 
 
 @compose_cli.callback()
